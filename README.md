@@ -34,6 +34,7 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
 | `pipeline/ltp_prep.py` | LTP / LTPlus table + fasta -> the same k-mer table, taxonomy table and anchor groups as `silva_prep.py`, plus type-strain traits and an accession table |
 | `pipeline/ltp_traits.py` | LTP accession table + another SSU reference's fasta -> `pack_globe.py --traits` file marking LTP entries, type strains and type species |
+| `pipeline/build_ltp.sh` | the LTPlus globe (Living Tree Project release), end to end |
 | `pipeline/conflicts.py` | kNN graph + taxonomy -> sequences whose label disagrees with their neighbours |
 | `pipeline/pack_globe.py` | layouts + taxonomy -> the viewer's data files |
 | `pipeline/region_refs.py` | aligned references -> one amplicon region per reference, for ASV placement |
