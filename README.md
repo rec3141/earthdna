@@ -32,6 +32,8 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 | script | does |
 |---|---|
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
+| `pipeline/ltp_prep.py` | LTP / LTPlus table + fasta -> the same k-mer table, taxonomy table and anchor groups as `silva_prep.py`, plus type-strain traits and an accession table |
+| `pipeline/ltp_traits.py` | LTP accession table + another SSU reference's fasta -> `pack_globe.py --traits` file marking LTP entries, type strains and type species |
 | `pipeline/conflicts.py` | kNN graph + taxonomy -> sequences whose label disagrees with their neighbours |
 | `pipeline/pack_globe.py` | layouts + taxonomy -> the viewer's data files |
 | `pipeline/region_refs.py` | aligned references -> one amplicon region per reference, for ASV placement |
@@ -66,6 +68,23 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 Taxonomic ranks come from SILVA's rank file rather than positions in the path, because eukaryote paths stop at
 whatever node SILVA reached. Species names come from the source-organism field and are kept only when their genus
 agrees with SILVA's (for bacteria the organism is often the host).
+
+## Living Tree Project (LTP / LTPlus)
+
+`pipeline/ltp_prep.py` prepares the All-Species Living Tree Project's 16S rRNA sequences of type strains
+(LTPlus adds high-quality non-type sequences) as a globe of their own, with the outputs of `silva_prep.py`. It reads
+the release's table and unaligned ("compressed") fasta; the aligned fasta is not needed. Ranks come from the
+nomenclatural lineage of the named entries and from the tree path of the others, and type-strain and type-species
+status is written as traits. `ltp_traits.py` matches LTP accessions to another reference's ids, so the SILVA globe
+can highlight type strains:
+
+```
+python3 pipeline/ltp_prep.py ltplus_10_2022.csv ltplus_10_2026_compressed.fasta work/ltplus
+python3 pipeline/ltp_traits.py work/ltplus.xref.tsv SILVA_138.2_SSURef_NR99.fasta work/ltp_on_silva.traits.tsv work/ltp_matches.tsv
+python3 pipeline/pack_globe.py work/nr99.tax.tsv work/globe ... --traits work/ltp_on_silva.traits.tsv
+```
+
+On its own globe, `--traits work/ltplus.traits.tsv` marks type strains and type species.
 
 ## Planetarium dome
 
