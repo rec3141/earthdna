@@ -22,6 +22,7 @@ with open(xref) as f:
     for line in f:
         i, acc, _, _, ts, tsp = line.rstrip("\n").split("\t")
         acc = acc.split(".")[0]
+        if not acc: continue
         e = ltp.setdefault(acc, [[], 0, 0])
         e[0].append(i); e[1] |= int(ts); e[2] |= int(tsp)
 hit, n = set(), 0

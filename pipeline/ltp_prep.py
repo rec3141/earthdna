@@ -46,7 +46,8 @@ def decode(b):
     try:
         return b.decode("utf-8")
     except UnicodeDecodeError:
-        return b.decode("cp1252", errors="replace")
+        # in these lines 0xCA is a Mac Roman no-break space (cp1252 would read it as E-circumflex)
+        return b.replace(b"\xca", b" ").decode("cp1252", errors="replace")
 
 
 def tidy(s):
@@ -162,7 +163,7 @@ def taxonomy(r, lut):
     if not sp and not r["species_ltp"]:
         sp = binomial(r["full_name"])
         gw = [x.split()[0] for x in g.replace("Candidatus ", "").split("-") if x.split()]
-        if sp and g and sp.split()[0] not in gw: sp = None
+        if sp and sp.split()[0] not in gw: sp = None
     lin_rank, lin = "", ""
     for rk, ix in (("family", 4), ("order", 3), ("class", 2), ("phylum", 1)):
         if clean(R.get(ix)): lin_rank, lin = rk, R[ix]; break
@@ -242,7 +243,7 @@ def main():
         f.write("id\taccession\tname\tfull_name\ttype_strain\ttype_species\n")
         for i in ids:
             r = by_id[i]
-            f.write("\t".join([i, r["accession"], r["name"], r["full_name"], str(r["type_strain"]), str(r["type_species"])]) + "\n")
+            f.write("\t".join(x.replace("\t", " ") for x in (i, r["accession"], r["name"], r["full_name"], str(r["type_strain"]), str(r["type_species"]))) + "\n")
     codes = []
     for j, deep in ((0, 1), (1, 2), (3, 4), (4, 5)):  # domain, group, class, order; nested so names repeat safely
         ix, col = {}, []

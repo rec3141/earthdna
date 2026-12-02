@@ -26,6 +26,11 @@ ROWS = [
     b"BrvInter;Brevundimonas intermedia;MN000001;Bacteria/Pseudomonadota~8/Alphaproteobacteria/Caulobacterales/Brevundimonas~4;;;;;1380",
     # collapsed node: genus_family_class_phylum
     b"DctTherm;Dictyoglomus thermophilum;CP000000;Bacteria/Dictyoglomus_Dictyoglomeriaceae_Dictyoglomeria_Dictyoglomerota;;;;;1500",
+    # no genus in the tree path: the source organism's binomial is not taken as the species
+    b"TumFlag2;Tumebacillus flagellatus;MN000002;Bacteria/Pseudomonadota/Gammaproteobacteria/Enterobacterales/Enterobacteriaceae;;;;;1400",
+    # Mac Roman no-break spaces (0xCA) inside the species name of a type strain
+    b"AecMali2;Acetobacterium malicum;CP174122;Bacteria/Bacillota/Clostridia/Eubacteriales/Eubacteriaceae/Acetobacterium;"
+    b'Acetobacterium malicum\xcasubsp.\xcadehalogenans;"Bacteria;Bacillota;Clostridia;Eubacteriales;Eubacteriaceae;Acetobacterium";;T;1500',
 ]
 SEQ = {
     "EschColi": "AAACCCGGGUUUACGUNACGU",
@@ -33,6 +38,8 @@ SEQ = {
     "UncGam01": "GGGGGGGGGGCCCCCC",
     "BrvInter": "UUUUUUUUUUAAAAAA",
     "DctTherm": "ACACACACACACACACACAC",
+    "TumFlag2": "ACGGACGGACGGACGGACGG",
+    "AecMali2": "ACCUACCUACCUACCUACCU",
 }
 
 
@@ -70,7 +77,7 @@ class TestLtpPrep(unittest.TestCase):
         raw = (self.dir / "o.fsb").read_bytes()
         self.assertEqual(raw[:4], b"FSB2")
         cols, n = struct.unpack("<iq", raw[4:16])
-        self.assertEqual((cols, n), (1024, 5))
+        self.assertEqual((cols, n), (1024, 7))
         rows = struct.unpack(f"<{n * 1024}H", raw[16:16 + n * 2048])
         ids = raw[16 + n * 2048:].decode().split("\n")
         self.assertEqual(ids, list(SEQ))
@@ -99,14 +106,19 @@ class TestLtpPrep(unittest.TestCase):
         self.assertEqual((b["order"], b["family"], b["genus"], b["species"]), ("Caulobacterales", "", "Brevundimonas", "Brevundimonas intermedia"))
         d = self.tax["DctTherm"]
         self.assertEqual((d["phylum"], d["class"], d["family"], d["genus"]), ("Dictyoglomerota", "Dictyoglomeria", "Dictyoglomeriaceae", "Dictyoglomus"))
+        t = self.tax["TumFlag2"]
+        self.assertEqual((t["family"], t["genus"], t["species"]), ("Enterobacteriaceae", "", ""))
+        self.assertEqual(self.tax["AecMali2"]["species"], "Acetobacterium malicum")
+        self.assertNotIn("\u00ca", (self.dir / "o.xref.tsv").read_text() + (self.dir / "o.tax.tsv").read_text())
         traits = [l.split("\t") for l in (self.dir / "o.traits.tsv").read_text().splitlines()]
         self.assertEqual(traits[0], ["id", "type_strain", "type_species"])
         self.assertEqual({t[0]: t[1:] for t in traits[1:]},
-                         {"EschColi": ["1", "1"], "BcsSubti": ["1", "0"], "UncGam01": ["0", "0"], "BrvInter": ["0", "0"], "DctTherm": ["0", "0"]})
+                         {"EschColi": ["1", "1"], "BcsSubti": ["1", "0"], "UncGam01": ["0", "0"], "BrvInter": ["0", "0"], "DctTherm": ["0", "0"],
+                          "TumFlag2": ["0", "0"], "AecMali2": ["1", "0"]})
 
     def test_anchor_has_a_row_per_sequence(self):
         rows = (self.dir / "o.anchor").read_text().splitlines()
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(rows), 7)
         self.assertTrue(all(len(r.split()) == 4 for r in rows))
         self.assertEqual(rows[0].split()[0], rows[1].split()[0])      # both Bacteria
 
@@ -125,7 +137,7 @@ class TestLtpPrep(unittest.TestCase):
         self.assertEqual(got[0], ["id", "ltp", "ltp_type_strain", "ltp_type_species"])
         self.assertEqual({g[0]: g[1:] for g in got[1:]},
                          {"X80725.1.1450": ["1", "1", "1"], "X80725.1.9": ["1", "1", "1"], "AJ276351.1.1500": ["1", "1", "0"]})
-        self.assertIn("2 of 5 LTP accessions", r.stdout)
+        self.assertIn("2 of 7 LTP accessions", r.stdout)
         # the tax table is what pack_globe.py reads
         for i, name in enumerate(["a.tsv"]):
             lay = self.dir / name
@@ -133,7 +145,7 @@ class TestLtpPrep(unittest.TestCase):
         pk = run("pack_globe.py", [self.out + ".tax.tsv", str(self.dir / "globe"), "--layout", f"similarity={self.dir / 'a.tsv'}",
                                    "--traits", self.out + ".traits.tsv"])
         self.assertEqual(pk.returncode, 0, pk.stderr)
-        self.assertIn("type_strain 2", pk.stdout)
+        self.assertIn("type_strain 3", pk.stdout)
 
 
 if __name__ == "__main__":
