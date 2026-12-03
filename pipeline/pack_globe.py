@@ -10,6 +10,8 @@ artifact hosts and some static hosts refuse binary types):
   flags.b64.txt     conflict flag (uint8) + neighbours' majority group (uint8; 255 = none), base64
   ranks.b64.txt     phylum, class, order, family codes (uint16 each; 65535 = none), base64, for drilling down
                     rank by rank (domain comes from the group, genus and species from tax.b64.txt)
+  notes.b64.txt     with --notes: one byte per point, the index of its note in globe.json notes (0 = none), which the
+                    viewer adds to the point's tooltip (e.g. organelle_check.py's relabelled SILVA genes)
   traits.b64.txt    with --traits: one byte per point, bit k set when trait k applies (globe.json traits names them)
   color_NAME.b64.txt  with --color: one byte per point for a colour scheme (globe.json colors describes each): a number
                     scaled so 0..254 spans its min..max, or a category code; 255 = no value
@@ -17,7 +19,7 @@ artifact hosts and some static hosts refuse binary types):
 Rows are shuffled once (fixed seed) so points draw in random order.
 
 usage: pack_globe.py OUT.tax.tsv OUTDIR --layout similarity=map.tsv [--layout sculpt=map2.tsv] [--flags conflicts.tsv]
-                     [--traits traits.tsv] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
+                     [--traits traits.tsv] [--notes notes.tsv] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
                      [--layout-label "NAME=Button text|Status line"] [--about "subtitle"]
                      [--labels "KEY=Display name=labels.tsv"] [--labels-info KEY=info.tsv] [--labels-tip "KEY=Mostly in"]
                      [--default-labels KEY] [--geo-layout NAME] [--geo-labels spots.tsv]
@@ -57,7 +59,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("tax"); ap.add_argument("outdir")
 ap.add_argument("--layout", action="append", required=True)
 ap.add_argument("--flags"); ap.add_argument("--title", default="")
-ap.add_argument("--traits"); ap.add_argument("--color", action="append", default=[])
+ap.add_argument("--traits"); ap.add_argument("--notes", help="id<TAB>note table with a header; ids not listed get none"); ap.add_argument("--color", action="append", default=[])
 ap.add_argument("--layout-label", action="append", default=[]); ap.add_argument("--about", default="")
 ap.add_argument("--labels", action="append", default=[])
 ap.add_argument("--labels-info", action="append", default=[]); ap.add_argument("--labels-tip", action="append", default=[])
@@ -135,6 +137,18 @@ if a.flags:
     maj = np.array([maj_group(r[0]) for r in rows], np.uint8)
     with open(os.path.join(a.outdir, "flags.b64.txt"), "w") as f:
         f.write(b64(flag[perm], maj[perm]))
+notes = []
+if a.notes:
+    with open(a.notes) as nf:
+        next(nf)
+        note_of = dict(l.rstrip("\n").split("\t", 1) for l in nf)
+    notes = [""] + sorted(set(note_of.values()))
+    if len(notes) > 256: raise SystemExit(f"{len(notes) - 1} distinct notes do not fit a byte")
+    nix = {t: k for k, t in enumerate(notes)}
+    nc = np.array([nix[note_of.get(r[0], "")] for r in rows], np.uint8)
+    with open(os.path.join(a.outdir, "notes.b64.txt"), "w") as f:
+        f.write(b64(nc[perm]))
+    print(f"notes: {int((nc > 0).sum())} points, {len(notes) - 1} distinct")
 trait_names = []
 if a.traits:
     with open(a.traits) as trf:
@@ -270,7 +284,7 @@ for spec in a.layout_label:
 extra = dict(models=[dict(key=k, label=v) for k, v in (m.split("=", 1) for m in a.models.split(";"))]) if a.models else {}
 with open(os.path.join(a.outdir, "globe.json"), "w") as gf:
     json.dump(dict(**extra, colors=colors, n=N, title=a.title, about=a.about, layouts=layouts, layoutInfo=layout_info, labelSets=label_sets, defaultLabels=a.default_labels, geoLayouts=a.geo_layout, geoLabels=geo_labels,
-                   contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), traits=trait_names, groups=groups, groupCounts=gcount,
+                   contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), notes=notes, traits=trait_names, groups=groups, groupCounts=gcount,
                    genera=genera, lineages=[x[1:] for x in lineages], lineageRank="".join(x[0] for x in lineages),
                    species=species, speciesBytes=species_bytes, ranks=dict(levels=["domain"] + RANKS + ["genus", "species"], names=rank_names)),
               gf, separators=(",", ":"))

@@ -11,7 +11,12 @@ bacteria and archaea is often the host or sample (a Pseudomonas 16S named "Rhizo
 kept as the species only when its genus matches SILVA's genus; eukaryotes without a SILVA genus take genus and
 species from the binomial.
 
-usage: silva_prep.py SILVA_..._trunc.fasta.gz tax_slv_ssu_NNN.txt.gz OUT [--k 5]
+--relabel takes organelle_check.py's OUT.relabel.tsv (id, header taxonomy) and uses its taxonomy in place of the
+header's for those ids: SILVA labels every SSU gene of an INSDC record alike, so nuclear 18S genes in plant chromosome
+assemblies can carry Chloroplast or Mitochondria. --tax-only skips the k-mer table (no OUT.fsb), to rebuild the
+taxonomy of a globe whose features already exist.
+
+usage: silva_prep.py SILVA_..._trunc.fasta.gz tax_slv_ssu_NNN.txt.gz OUT [--k 5] [--relabel OUT.relabel.tsv] [--tax-only]
 """
 import argparse, gzip, re, struct
 import numpy as np
@@ -19,7 +24,16 @@ import numpy as np
 ap = argparse.ArgumentParser()
 ap.add_argument("fasta"); ap.add_argument("ranks"); ap.add_argument("out")
 ap.add_argument("--k", type=int, default=5)
+ap.add_argument("--relabel"); ap.add_argument("--tax-only", action="store_true")
 a = ap.parse_args()
+relabel = {}
+if a.relabel:
+    with open(a.relabel) as f:
+        next(f)
+        for line in f:
+            i, t = line.rstrip("\n").split("\t")
+            relabel[i] = t
+n_relabel = len(relabel)
 
 rank = {}
 with gzip.open(a.ranks, "rt") as f:
@@ -72,9 +86,10 @@ def counts(s):
     return np.bincount(w[ok], minlength=4 ** k).astype(np.float32)
 
 ids, rows = [], []
-fsb = open(a.out + ".fsb", "wb")
-fsb.write(b"FSB2" + struct.pack("<iq", 4 ** k, 0))  # N patched at the end
+fsb = None if a.tax_only else open(a.out + ".fsb", "wb")
+if fsb: fsb.write(b"FSB2" + struct.pack("<iq", 4 ** k, 0))  # N patched at the end
 def flush(seq):
+    if fsb is None: return
     c = counts(b"".join(seq))
     if c.max(initial=0) > 65535: raise SystemExit(f"{ids[-1]}: a k-mer count above 65535 does not fit FSB2")
     fsb.write(c.astype(np.uint16).tobytes())
@@ -84,12 +99,14 @@ with gzip.open(a.fasta, "rb") as f:
         if line[:1] == b">":
             if seq is not None: flush(seq)
             sid, _, tx = line[1:].decode().rstrip("\n").partition(" ")
-            ids.append(sid); rows.append(taxonomy(tx)); seq = []
+            ids.append(sid); rows.append(taxonomy(relabel.pop(sid, tx))); seq = []
         else:
             seq.append(line.strip())
 if seq is not None: flush(seq)
-fsb.write("\n".join(ids).encode())
-fsb.seek(8); fsb.write(struct.pack("<q", len(ids))); fsb.close()
+if relabel: raise SystemExit(f"{len(relabel)} --relabel ids are not in the fasta, e.g. {next(iter(relabel))}")
+if fsb:
+    fsb.write("\n".join(ids).encode())
+    fsb.seek(8); fsb.write(struct.pack("<q", len(ids))); fsb.close()
 
 cols = ["domain", "group", "phylum", "class", "order", "family", "genus", "species", "lineage_rank", "lineage", "organism"]
 with open(a.out + ".tax.tsv", "w") as f:
@@ -104,4 +121,5 @@ for j, deep in ((0, 1), (1, 2), (3, 4), (4, 5)):  # domain, group, class, order;
     codes.append(col)
 with open(a.out + ".anchor", "w") as f:
     for row in zip(*codes): f.write(" ".join(map(str, row)) + "\n")
-print(f"{len(ids)} sequences, {4 ** k} {k}-mer columns -> {a.out}.fsb / .tax.tsv / .anchor")
+print(f"{len(ids)} sequences" + (f" ({n_relabel} relabelled)" if a.relabel else "")
+      + ("" if a.tax_only else f", {4 ** k} {k}-mer columns -> {a.out}.fsb /") + f" .tax.tsv / .anchor")
