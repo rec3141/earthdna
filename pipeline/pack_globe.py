@@ -10,6 +10,8 @@ artifact hosts and some static hosts refuse binary types):
   flags.b64.txt     conflict flag (uint8) + neighbours' majority group (uint8; 255 = none), base64
   ranks.b64.txt     phylum, class, order, family codes (uint16 each; 65535 = none), base64, for drilling down
                     rank by rank (domain comes from the group, genus and species from tax.b64.txt)
+  tree.b64.txt      the taxonomy as a tree: each phylum..species code's nearest named ancestor (rank uint8, then code
+                    uint16), so the viewer reads a taxon's lineage instead of inferring it (globe.json tree: true)
   notes.b64.txt     with --notes: one byte per point, the index of its note in globe.json notes (0 = none), which the
                     viewer adds to the point's tooltip (e.g. organelle_check.py's relabelled SILVA genes)
   traits.b64.txt    with --traits: one byte per point, bit k set when trait k applies (globe.json traits names them)
@@ -85,7 +87,15 @@ def codes(values, limit=65535):
     return names, [c[k] for k in names], np.array([ix.get(v, limit) for v in values])
 
 groups, gcount, gi = codes([r[C["dom"]] + " · " + (r[C["group"]] or "?") for r in rows], 255)
-genera, _, ge = codes([r[C["genus"]] for r in rows])
+# a genus is coded by name, domain and phylum, so homonyms in different phyla (Graphium the fungus and the butterfly)
+# stay apart, and SILVA's catch-all genera ("Clostridium--other", one in each family) also by family; globe.json
+# genera repeats such a name once per code
+def gkey(r):
+    g = r[C["genus"]]
+    if not g: return ""
+    return "\t".join([g, r[C["dom"]], r[C["phylum"]]] + ([r[C["family"]]] if g.endswith("--other") else []))
+gkeys, _, ge = codes([gkey(r) for r in rows])
+genera = [k.split("\t", 1)[0] for k in gkeys]
 lineages, _, li = codes([r[C["lrank"]][:1] + r[C["lineage"]] if r[C["lineage"]] else "" for r in rows])
 sp_values = [r[C["species"]] for r in rows]
 species_bytes = 2 if len(set(v for v in sp_values if v)) < 65535 else 4
@@ -96,6 +106,35 @@ for rk in RANKS:
     rank_names[rk], _, c = codes([r[C[rk]] for r in rows])
     rank_codes.append(c)
 b64 = lambda *arrs: base64.b64encode(b"".join(np.ascontiguousarray(x).tobytes() for x in arrs)).decode()
+
+# the taxonomy as a tree: for every phylum, class, order, family, genus and species code, its nearest named ancestor
+# (rank, code), at the viewer's levels domain, phylum, class, order, family, genus, species. Domain codes are the
+# viewer's: domains in the order the groups first name them. A code's parent is the one its genes carry; where a few
+# genes disagree (partial paths), the one most of them carry.
+doms = list(dict.fromkeys(g.split(" · ")[0] for g in groups))
+dom_of_group = np.array([doms.index(g.split(" · ")[0]) for g in groups])
+NONE16 = 65535
+sp_none = 65535 if species_bytes == 2 else 2 ** 32 - 1
+K = [dom_of_group[gi]] + rank_codes + [ge, sp]
+none = [None, NONE16, NONE16, NONE16, NONE16, NONE16, sp_none]
+tree_rank, tree_code, tree_off = [], [], 0
+for r in range(1, 7):
+    named = K[r] != none[r]
+    q = np.zeros(N, np.int64); pc = K[0].astype(np.int64)  # domain is always named
+    for up in range(1, r):
+        has = K[up] != none[up]; q = np.where(has, up, q); pc = np.where(has, K[up], pc)
+    n_codes = len(genera) if r == 5 else len(species) if r == 6 else len(rank_names[RANKS[r - 1]])
+    c_arr, q_arr, p_arr = K[r][named].astype(np.int64), q[named], pc[named]
+    trip = np.stack([c_arr, q_arr, p_arr], 1)
+    uniq, cnt = np.unique(trip, axis=0, return_counts=True)
+    order = np.lexsort((-cnt, uniq[:, 0]))  # by code, most genes first
+    uniq, cnt = uniq[order], cnt[order]
+    first = np.r_[True, uniq[1:, 0] != uniq[:-1, 0]]
+    pr = np.zeros(n_codes, np.uint8); pcode = np.full(n_codes, NONE16, np.uint16)
+    pr[uniq[first, 0]] = uniq[first, 1]; pcode[uniq[first, 0]] = uniq[first, 2]
+    off = int(cnt.sum() - cnt[first].sum())
+    if off: print(f"tree: {RANKS[r - 1] if r <= 4 else ('genus', 'species')[r - 5]}: {off} genes under another parent than most of their taxon's")
+    tree_rank.append(pr); tree_code.append(pcode)
 
 def lonlat(path):
     ids = [r[0] for r in rows]
@@ -123,6 +162,11 @@ with open(os.path.join(a.outdir, "tax.b64.txt"), "w") as f:
     f.write(b64(ge[perm].astype("<u2"), li[perm].astype("<u2"), sp[perm].astype("<u2" if species_bytes == 2 else "<u4")))
 with open(os.path.join(a.outdir, "ranks.b64.txt"), "w") as f:
     f.write(b64(*(x[perm].astype("<u2") for x in rank_codes)))
+# tree.b64.txt: parent ranks (uint8) for every code of phylum..species in that order, padded to an even length, then
+# the parent codes (uint16) in the same order
+tr = np.concatenate(tree_rank)
+with open(os.path.join(a.outdir, "tree.b64.txt"), "w") as f:
+    f.write(b64(tr, np.zeros(len(tr) % 2, np.uint8), np.concatenate(tree_code).astype("<u2")))
 if a.flags:
     with open(a.flags) as ff:
         fr = {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in list(ff)[1:]}
@@ -286,6 +330,6 @@ with open(os.path.join(a.outdir, "globe.json"), "w") as gf:
     json.dump(dict(**extra, colors=colors, n=N, title=a.title, about=a.about, layouts=layouts, layoutInfo=layout_info, labelSets=label_sets, defaultLabels=a.default_labels, geoLayouts=a.geo_layout, geoLabels=geo_labels,
                    contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), notes=notes, traits=trait_names, groups=groups, groupCounts=gcount,
                    genera=genera, lineages=[x[1:] for x in lineages], lineageRank="".join(x[0] for x in lineages),
-                   species=species, speciesBytes=species_bytes, ranks=dict(levels=["domain"] + RANKS + ["genus", "species"], names=rank_names)),
+                   species=species, speciesBytes=species_bytes, ranks=dict(levels=["domain"] + RANKS + ["genus", "species"], names=rank_names), tree=True),
               gf, separators=(",", ":"))
 print(f"{N} points, {len(groups)} groups, {len(genera)} genera, {len(species)} species -> {a.outdir}")
