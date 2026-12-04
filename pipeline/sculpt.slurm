@@ -16,9 +16,18 @@
 #   reads $E/SRC/SRC.fsb and $E/DEST/DEST.anchor (same row order); writes $E/DEST/DEST.sculpt.tsv and DEST.sculpt.done
 # Sources the Grex job environment ~/scratch/earthdna/jobs/env.sh, which sets E (the work directory) and inside (runs a
 # command in the danaSeq mag-analysis GPU image, fastsne v0.3.0). SILVA 144 SSURef: ~5 min on one L40S.
+# env: ITERS (fastsne --iters, the steps after the 250 early-exaggeration ones; fastsne's default is 750),
+#      MODE=sphere to make the similarity map instead (DEST.sphere.tsv, no anchors), e.g.
+#   sbatch -J sphere-ssuref10k --export=ALL,MODE=sphere,ITERS=9750 sculpt.slurm ssuref ssuref10k
 set -euo pipefail
 . /home/rec3141/scratch/earthdna/jobs/env.sh
 src=$E/$1/$1; p=$E/$2/$2
 common="--transform sqrt --pca 128 --sphere 35 --h 0.28"
-inside fastsne -i $src.fsb -o $p.sculpt.tsv $common --anchor-file $p.anchor --anchor 0.001,0.0005,0.00025,0.000125
-touch $p.sculpt.done
+it=${ITERS:+--iters $ITERS}
+if [ "${MODE:-sculpt}" = sphere ]; then
+    inside fastsne -i $src.fsb -o $p.sphere.tsv $common $it
+    touch $p.sphere.done
+else
+    inside fastsne -i $src.fsb -o $p.sculpt.tsv $common $it --anchor-file $p.anchor --anchor 0.001,0.0005,0.00025,0.000125
+    touch $p.sculpt.done
+fi

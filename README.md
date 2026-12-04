@@ -39,6 +39,7 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
 | `pipeline/organelle_check.py` | SILVA fasta + full metadata -> each organelle-labelled gene's compartment, relabel and hover-note tables |
 | `pipeline/sculpt.slurm` | Grex: the sculpted map alone, from an existing k-mer table and a new anchor file (labels changed, sequences not) |
+| `pipeline/dedup_fsb.py`, `pipeline/expand_layout.py` | map only the distinct k-mer rows, then give every copy its row's position (identical rows split into kNN cliques that t-SNE scatters) |
 | `pipeline/conflicts.py` | kNN graph + taxonomy -> sequences whose label disagrees with their neighbours |
 | `pipeline/pack_globe.py` | layouts + taxonomy -> the viewer's data files |
 | `pipeline/region_refs.py` | aligned references -> one amplicon region per reference, for ASV placement |
