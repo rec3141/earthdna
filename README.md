@@ -38,6 +38,7 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 |---|---|
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
 | `pipeline/organelle_check.py` | SILVA fasta + full metadata -> each organelle-labelled gene's compartment, relabel and hover-note tables |
+| `pipeline/sculpt.slurm` | Grex: the sculpted map alone, from an existing k-mer table and a new anchor file (labels changed, sequences not) |
 | `pipeline/conflicts.py` | kNN graph + taxonomy -> sequences whose label disagrees with their neighbours |
 | `pipeline/pack_globe.py` | layouts + taxonomy -> the viewer's data files |
 | `pipeline/region_refs.py` | aligned references -> one amplicon region per reference, for ASV placement |
@@ -83,6 +84,9 @@ python3 pipeline/silva_prep.py SILVA_144_SSURef_tax_silva_trunc.fasta.gz tax_slv
 python3 pipeline/conflicts.py work/ssuref.tax.tsv work/ssuref.knn 48 work/ssuref.conflicts.tsv
 python3 pipeline/pack_globe.py work/ssuref.tax.tsv work/globe ... --notes work/ssuref.notes.tsv
 ```
+
+The new labels also give new anchor groups, so the sculpted map is re-run from the same k-mer table
+(`pipeline/sculpt.slurm` on Grex, about 5 minutes for SSURef); the similarity map and kNN graph stay as they are.
 
 ## Planetarium dome
 
