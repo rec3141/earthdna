@@ -14,6 +14,11 @@ artifact hosts and some static hosts refuse binary types):
                     uint16), so the viewer reads a taxon's lineage instead of inferring it (globe.json tree: true)
   notes.b64.txt     with --notes: one byte per point, the index of its note in globe.json notes (0 = none), which the
                     viewer adds to the point's tooltip (e.g. organelle_check.py's relabelled SILVA genes)
+  ids/              with --ids: the points' ids (OUT.tax.tsv's first column), in small files fetched on demand, so the
+                    viewer can find a sequence by id and copy a clicked point's id without loading them all.
+                    ids/p/NNNN.txt holds points k*per .. (k+1)*per-1, one id per line; ids/a/NNNN.txt holds
+                    "id<TAB>point" lines for the accessions (the id up to its first '.', upper-cased) whose FNV-1a
+                    32-bit hash modulo shards is NNNN. globe.json ids gives per and shards.
   traits.b64.txt    with --traits: one byte per point, bit k set when trait k applies (globe.json traits names them)
   color_NAME.b64.txt  with --color: one byte per point for a colour scheme (globe.json colors describes each): a number
                     scaled so 0..254 spans its min..max, or a category code; 255 = no value
@@ -21,7 +26,7 @@ artifact hosts and some static hosts refuse binary types):
 Rows are shuffled once (fixed seed) so points draw in random order.
 
 usage: pack_globe.py OUT.tax.tsv OUTDIR --layout similarity=map.tsv [--layout sculpt=map2.tsv] [--flags conflicts.tsv]
-                     [--traits traits.tsv] [--notes notes.tsv] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
+                     [--traits traits.tsv] [--notes notes.tsv] [--ids] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
                      [--layout-label "NAME=Button text|Status line"] [--about "subtitle"]
                      [--labels "KEY=Display name=labels.tsv"] [--labels-info KEY=info.tsv] [--labels-tip "KEY=Mostly in"]
                      [--default-labels KEY] [--geo-layout NAME] [--geo-labels spots.tsv]
@@ -67,7 +72,7 @@ ap.add_argument("--labels", action="append", default=[])
 ap.add_argument("--labels-info", action="append", default=[]); ap.add_argument("--labels-tip", action="append", default=[])
 ap.add_argument("--default-labels", default="")
 ap.add_argument("--geo-layout", action="append", default=[]); ap.add_argument("--geo-labels")
-ap.add_argument("--contains"); ap.add_argument("--tip-percent"); ap.add_argument("--rank-percent")
+ap.add_argument("--ids", action="store_true"); ap.add_argument("--contains"); ap.add_argument("--tip-percent"); ap.add_argument("--rank-percent")
 ap.add_argument("--models", help="models globe: KEY=label;... (layouts named <shape>[-KEY]; the first KEY is empty), e.g. \"=Evo 2 7B;kmer=5-mers\"")
 a = ap.parse_args()
 os.makedirs(a.outdir, exist_ok=True)
@@ -181,6 +186,23 @@ if a.flags:
     maj = np.array([maj_group(r[0]) for r in rows], np.uint8)
     with open(os.path.join(a.outdir, "flags.b64.txt"), "w") as f:
         f.write(b64(flag[perm], maj[perm]))
+ids_meta = None
+if a.ids:
+    def fnv1a(t):
+        h = 0x811C9DC5
+        for b in t.encode(): h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+        return h
+    pid = [rows[j][0] for j in perm]  # ids in the viewer's point order
+    per, shards = 4096, 1 << max(0, round(np.log2(max(1, N / 2240))))
+    for sub in ("p", "a"): os.makedirs(os.path.join(a.outdir, "ids", sub), exist_ok=True)
+    for k in range(0, N, per):
+        with open(os.path.join(a.outdir, "ids", "p", f"{k // per:04d}.txt"), "w") as f: f.write("\n".join(pid[k:k + per]) + "\n")
+    by = [[] for _ in range(shards)]
+    for i, x in enumerate(pid): by[fnv1a(x.split(".", 1)[0].upper()) % shards].append(f"{x}\t{i}")
+    for k, lines in enumerate(by):
+        with open(os.path.join(a.outdir, "ids", "a", f"{k:04d}.txt"), "w") as f: f.write("\n".join(lines) + ("\n" if lines else ""))
+    ids_meta = dict(per=per, shards=shards)
+    print(f"ids: {(N + per - 1) // per} point files, {shards} accession files")
 notes = []
 if a.notes:
     with open(a.notes) as nf:
@@ -326,6 +348,7 @@ for spec in a.layout_label:
     label, _, about = text.partition("|")
     layout_info[name] = dict(label=label, about=about)
 extra = dict(models=[dict(key=k, label=v) for k, v in (m.split("=", 1) for m in a.models.split(";"))]) if a.models else {}
+if ids_meta: extra["ids"] = ids_meta
 with open(os.path.join(a.outdir, "globe.json"), "w") as gf:
     json.dump(dict(**extra, colors=colors, n=N, title=a.title, about=a.about, layouts=layouts, layoutInfo=layout_info, labelSets=label_sets, defaultLabels=a.default_labels, geoLayouts=a.geo_layout, geoLabels=geo_labels,
                    contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), notes=notes, traits=trait_names, groups=groups, groupCounts=gcount,
