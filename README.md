@@ -37,6 +37,9 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 | script | does |
 |---|---|
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
+| `pipeline/ltp_prep.py` | LTP / LTPlus table + fasta -> the same k-mer table, taxonomy table and anchor groups as `silva_prep.py`, plus type-strain traits and an accession table |
+| `pipeline/ltp_traits.py` | LTP accession table + another SSU reference's fasta -> `pack_globe.py --traits` file marking LTP entries, type strains and type species |
+| `pipeline/build_ltp.sh` | the LTPlus globe (Living Tree Project release), end to end |
 | `pipeline/organelle_check.py` | SILVA fasta + full metadata -> each organelle-labelled gene's compartment, relabel and hover-note tables |
 | `pipeline/sculpt.slurm` | Grex: the sculpted map alone, from an existing k-mer table and a new anchor file (labels changed, sequences not) |
 | `pipeline/dedup_fsb.py`, `pipeline/expand_layout.py` | map only the distinct k-mer rows, then give every copy its row's position (identical rows split into kNN cliques that t-SNE scatters) |
@@ -88,6 +91,23 @@ python3 pipeline/pack_globe.py work/ssuref.tax.tsv work/globe ... --notes work/s
 
 The new labels also give new anchor groups, so the sculpted map is re-run from the same k-mer table
 (`pipeline/sculpt.slurm` on Grex, about 5 minutes for SSURef); the similarity map and kNN graph stay as they are.
+
+## Living Tree Project (LTP / LTPlus)
+
+`pipeline/ltp_prep.py` prepares the All-Species Living Tree Project's 16S rRNA sequences of type strains
+(LTPlus adds high-quality non-type sequences) as a globe of their own, with the outputs of `silva_prep.py`. It reads
+the release's table and unaligned ("compressed") fasta; the aligned fasta is not needed. Ranks come from the
+nomenclatural lineage of the named entries and from the tree path of the others, and type-strain and type-species
+status is written as traits. `ltp_traits.py` matches LTP accessions to another reference's ids, so the SILVA globe
+can highlight type strains:
+
+```
+python3 pipeline/ltp_prep.py ltplus_10_2022.csv ltplus_10_2026_compressed.fasta work/ltplus
+python3 pipeline/ltp_traits.py work/ltplus.xref.tsv SILVA_138.2_SSURef_NR99.fasta work/ltp_on_silva.traits.tsv work/ltp_matches.tsv
+python3 pipeline/pack_globe.py work/nr99.tax.tsv work/globe ... --traits work/ltp_on_silva.traits.tsv
+```
+
+On its own globe, `--traits work/ltplus.traits.tsv` marks type strains and type species.
 
 ## Planetarium dome
 
