@@ -148,5 +148,60 @@ class TestLtpPrep(unittest.TestCase):
         self.assertIn("type_strain 3", pk.stdout)
 
 
+sys.path.insert(0, str(PIPELINE))
+import ltp_prep  # noqa: E402
+
+
+class TestLtpTreePath(unittest.TestCase):
+    """Reading the tree path, and unify(): one spelling and one parent per name."""
+
+    def test_collapsed_nodes_and_placeholders(self):
+        w = ltp_prep.walk
+        self.assertEqual(w("Bacteria/Mollicutes_Mycoplasmatota/Mycoplasma~3"),
+                         {0: "Bacteria", 1: "Mycoplasmatota", 2: "Mollicutes", 5: "Mycoplasma"})
+        self.assertEqual(w("Bacteria/Thermodesulfobacteriota_Desulfobacteria/Desulfobacterales/Desulfococcaceae/Desulfococcus"),
+                         {0: "Bacteria", 1: "Thermodesulfobacteriota", 2: "Desulfobacteria", 3: "Desulfobacterales",
+                          4: "Desulfococcaceae", 5: "Desulfococcus"})
+        r = w("Bacteria/Thermotogae_Thermotogota/Thermotogae/Thermotogales/Thermotogaceae~1/Pseudothermotoga~2")
+        self.assertEqual((r[2], r[3], r[4], r[5]), ("Thermotogae", "Thermotogales", "Thermotogaceae", "Pseudothermotoga"))
+        r = w("Bacteria/Pseudomonadota/Gammaproteobacteria/Arsukibacterium~Gammaproteobacteria_incertae_sedis")
+        self.assertEqual(r.get(5), "Arsukibacterium")
+        self.assertNotIn(3, r)
+        r = w('Bacteria/Actinomycetota/Actinomycetes/o__S36-B12/"Candidatus Nanopelagicales"/f__Nanopelagicaceae/g__Planctopila')
+        self.assertEqual((r[3], r[4], r[5]), ("Candidatus Nanopelagicales", "Nanopelagicaceae", "Planctopila"))
+        r = w("Bacteria/Cyanobacteriota/Chroococcophyceae/Nostocales~1/noname~191")
+        self.assertEqual((r[2], r[3]), ("Chroococcophyceae", "Nostocales"))
+        self.assertEqual(w("Bacteria/Lentisphaerota/Victivallales_Lentisphaeria/Victivallaceae/F__GWF2-50-93").get(4),
+                         "Victivallaceae")
+
+    def test_unify_spelling_and_parents(self):
+        rec = lambda i, path, tax="", sp="", org="": dict(id=i, path=path, tax_ltp=tax, species_ltp=sp, full_name=org or sp)
+        nom = "Bacteria;Pseudomonadota;Betaproteobacteria;Burkholderiales;Burkholderiaceae;Pandoraea"
+        recs = [rec(f"P{i}", "Bacteria/Pseudomonadota/Betaproteobacteria/Burkholderiales/Burkholderiaceae/Pandorea", nom,
+                    "Pandoraea apista") for i in range(3)]
+        recs += [rec("U1", "Bacteria/Pseudomonadota/Betaproteobacteria/Burkholderiales/Burkholderiaceae/Pandorea")]
+        stale = "Bacteria;Actinobacteria;Actinobacteria;Micrococcales;Micrococcaceae;Rothia"
+        recs += [rec(f"R{i}", "Bacteria/Actinomycetota/Actinomycetes/Micrococcales/Micrococcaceae/Rothia",
+                     stale if i == 0 else "", "Rothia dentocariosa") for i in range(3)]
+        recs += [rec("R9", "", stale, "Rothia mucilaginosa")]  # nomenclature only, stale phylum and class
+        recs += [rec("S1", "Bacteria/Pseudomonadota/Gammaproteobacteria/Enterobacterales/Yersiniaceae/Serratia",
+                     sp="Serratia marcescens"),
+                 rec("S2", "Bacteria/Pseudomonadota/Gammaproteobacteria/Enterobacterales~1", org="Serratia ureilytica")]
+        recs += [rec("N1", "Bacteria/Actinomycetota/Actinomycetes/Streptosporangiales/Nocardiopsidaceae/Nocardiopsis",
+                     "Bacteria;Actinomycetota;Actinomycetes;Streptosporangiales;Nocardiopsidaceae;Nocardioides",
+                     "Nocardiopsis ganjiahuensis")]
+        pairs = ltp_prep.collections.defaultdict(ltp_prep.collections.Counter)
+        names = {"genus": {}, "sp_genus": set(), "count": ltp_prep.collections.defaultdict(ltp_prep.collections.Counter)}
+        rows = [ltp_prep.taxonomy(r, {}, pairs, names) for r in recs]
+        ltp_prep.unify(rows, pairs, names)
+        by = {r["id"]: row for r, row in zip(recs, rows)}
+        self.assertEqual(by["U1"][6], "Pandoraea")  # the tree's typo takes the nomenclature's spelling
+        self.assertEqual(by["R9"][2:4], ["Actinomycetota", "Actinomycetes"])  # stale names follow the rest of the genus
+        self.assertTrue(all(by[i][2] == "Actinomycetota" for i in ("R0", "R1", "R2")))
+        self.assertEqual(by["S2"][5:8], ["Yersiniaceae", "Serratia", "Serratia ureilytica"])  # genus from the organism
+        self.assertEqual(by["N1"][6], "Nocardiopsis")  # the species name carries the genus
+        self.assertEqual(by["N1"][7], "Nocardiopsis ganjiahuensis")
+
+
 if __name__ == "__main__":
     unittest.main()
