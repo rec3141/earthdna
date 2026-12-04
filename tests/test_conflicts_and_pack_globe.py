@@ -156,6 +156,31 @@ class TestConflictsAndPackGlobe(unittest.TestCase):
             hab = np.frombuffer(base64.b64decode((gdir / "color_habitat.b64.txt").read_text()), np.uint8)[inv]
             self.assertEqual(hab.tolist(), [255, 0, 1, 0, 1, 0])
 
+    def test_skip_same_accession(self):
+        """--skip-same-accession passes over neighbours from the sequence's own accession and takes the next ones;
+        with fewer than 5 other-accession neighbours a sequence is not flagged."""
+        with tempfile.TemporaryDirectory() as raw:
+            td = Path(raw)
+            K = 30
+            ids = [f"A.{i}" for i in range(11)] + [f"B{i}.1" for i in range(11, 30)]
+            tax = td / "acc.tax.tsv"
+            tax.write_text("id\tdomain\tgroup\n" + "".join(
+                f"{x}\t{'Eukaryota' if i < 11 else 'Bacteria'}\t{'Chloroplastida' if i < 11 else 'P1'}\n"
+                for i, x in enumerate(ids)))
+            I = np.array([[j for j in range(K) if j != i][:K - 1] + [-1] for i in range(K)], np.int32)
+            I[0] = list(range(1, 30)) + [-1]                                      # 10 own-accession, then 19 B
+            I[1] = [0] + list(range(2, 11)) + [26, 27, 28, 29] + [-1] * 16       # 10 own-accession, then 4 B
+            knn = td / "acc.knn"
+            I.tofile(knn)
+            got = {}
+            for opt in ([], ["--skip-same-accession"]):
+                out = td / "acc.conflicts.tsv"
+                rc = run_script("conflicts.py", [str(tax), str(knn), str(K), str(out), *opt])
+                self.assertEqual(rc.returncode, 0, rc.stderr)
+                got[bool(opt)] = {l.split("\t")[0]: l.split("\t")[1] for l in out.read_text().splitlines()[1:]}
+            self.assertEqual((got[False]["A.0"], got[True]["A.0"]), ("0", "2"))
+            self.assertEqual((got[False]["A.1"], got[True]["A.1"]), ("0", "0"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
