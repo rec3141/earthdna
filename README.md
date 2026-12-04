@@ -18,8 +18,13 @@ seed on a Cesium globe), which is kept under `legacy/`.
 3. **Sculpting (optional).** `--anchor` adds weak springs toward each sequence's domain, group, class and order
    centroids, which gathers domains into continents with ocean between them and phyla into countries, while
    sequence similarity still decides the detail.
-4. **Label checks.** Sequences whose neighbours mostly carry another label are flagged. In SILVA 144 this finds
-   about 5,600 land-plant nuclear 18S genes from genome assemblies labelled as mitochondria or chloroplasts.
+4. **Organelle labels.** SILVA gives every INSDC record one taxonomy path for all the SSU genes in it, so the
+   hundreds of nuclear 18S copies in a plant chromosome assembly are labelled Chloroplast or Mitochondria whenever
+   the record's path is an organelle one (the chromosome also carries a few chloroplast- or mitochondrion-derived
+   genes). `organelle_check.py` calls each organelle-labelled gene's compartment by blastn against SILVA genes whose
+   submitters recorded the compartment, and relabels the misplaced ones; the viewer says so on hover. In SILVA 144
+   SSURef it moves about 75,000 "Chloroplast" and 60,000 "Mitochondria" genes back to the plants (issue #11).
+5. **Label checks.** Sequences whose neighbours mostly carry another label are flagged.
 
 ## Build
 
@@ -32,6 +37,9 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 | script | does |
 |---|---|
 | `pipeline/silva_prep.py` | SILVA fasta + rank file -> k-mer table (`.fsb`), taxonomy table, anchor groups |
+| `pipeline/organelle_check.py` | SILVA fasta + full metadata -> each organelle-labelled gene's compartment, relabel and hover-note tables |
+| `pipeline/sculpt.slurm` | Grex: the sculpted map alone, from an existing k-mer table and a new anchor file (labels changed, sequences not) |
+| `pipeline/dedup_fsb.py`, `pipeline/expand_layout.py` | map only the distinct k-mer rows, then give every copy its row's position (identical rows split into kNN cliques that t-SNE scatters) |
 | `pipeline/conflicts.py` | kNN graph + taxonomy -> sequences whose label disagrees with their neighbours |
 | `pipeline/pack_globe.py` | layouts + taxonomy -> the viewer's data files |
 | `pipeline/region_refs.py` | aligned references -> one amplicon region per reference, for ASV placement |
@@ -66,6 +74,20 @@ FASTSNE=/path/to/fastsne pipeline/build.sh $SILVA work 144
 Taxonomic ranks come from SILVA's rank file rather than positions in the path, because eukaryote paths stop at
 whatever node SILVA reached. Species names come from the source-organism field and are kept only when their genus
 agrees with SILVA's (for bacteria the organism is often the host).
+
+`build.sh` runs the organelle check when `SILVA_<rel>_SSURef_Nr99.full_metadata.gz` is in the SILVA folder and blastn
+is installed. For a globe already built, relabel its taxonomy without recounting k-mers, then flag and pack again:
+
+```
+python3 pipeline/organelle_check.py SILVA_144_SSURef_tax_silva_trunc.fasta.gz SILVA_144_SSURef.full_metadata.gz work/ssuref
+python3 pipeline/silva_prep.py SILVA_144_SSURef_tax_silva_trunc.fasta.gz tax_slv_ssu_144.txt.gz work/ssuref \
+    --relabel work/ssuref.relabel.tsv --tax-only
+python3 pipeline/conflicts.py work/ssuref.tax.tsv work/ssuref.knn 48 work/ssuref.conflicts.tsv
+python3 pipeline/pack_globe.py work/ssuref.tax.tsv work/globe ... --notes work/ssuref.notes.tsv
+```
+
+The new labels also give new anchor groups, so the sculpted map is re-run from the same k-mer table
+(`pipeline/sculpt.slurm` on Grex, about 5 minutes for SSURef); the similarity map and kNN graph stay as they are.
 
 ## Planetarium dome
 
