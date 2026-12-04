@@ -74,6 +74,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px 
 #tip .g { font-family: var(--f-taxon); font-style: italic; font-size: 1rem; }
 #tip .m { color: var(--muted); }
 #tip .w { color: var(--gold); margin-top: 3px; }
+#tip .n { margin-top: 3px; font-style: italic; max-width: 26em; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 .dot.red { background: #f45c7a; } .dot.amber { background: #f7bf4c; }
 #labels { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
@@ -511,6 +512,17 @@ async function ensureFlags() {
   gl.bindBuffer(gl.ARRAY_BUFFER, flagBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, flags);
   return true;
 }
+// per-point notes (globe.json notes, notes.b64.txt from pack_globe.py --notes: one byte, the note's index, 0 = none),
+// shown in the tooltip; e.g. SILVA genes whose organelle label organelle_check.py replaced
+let notes = null;
+async function loadNotes() {
+  if (!meta.notes || meta.notes.length < 2) return;
+  const r = await fetch("notes.b64.txt");
+  if (!r.ok) return;
+  const bin = atob((await r.text()).trim()), b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  if (b.length === N) notes = b;
+}
 async function ensureLayout(name) {
   if (layouts[name]) return true;
   const r = await fetch(`layout_${name}.b64.txt`);
@@ -769,6 +781,11 @@ function hover(cx, cy) {
     if (flags && flags[i] > 0) {
       const d = document.createElement("div"); d.className = "w";
       d.textContent = `Labelled ${gr.split(" · ")[1] || gr}, but its neighbours are ${(meta.groups[majg[i]] || "other").replace(" · ", " › ")}`;
+      tip.appendChild(d);
+    }
+    if (notes && notes[i] > 0) {
+      const d = document.createElement("div"); d.className = "n";
+      d.textContent = meta.notes[notes[i]];
       tip.appendChild(d);
     }
     tip.style.left = cx + "px"; tip.style.top = cy + "px"; tip.style.transform = "translate(14px, 14px)"; tip.hidden = false;
@@ -1522,6 +1539,6 @@ addEventListener("keydown", (e) => {
 if (Q.has("dome") || (show && show.mode === "dome")) setView("dome");
 if (Q.get("ui") === "0" || show) document.body.classList.add("clean");
 resize(); centreOn(-0.6, 0.15); requestAnimationFrame(frame);
-load().catch((e) => { loadError = e.message; if (window.reportToServer) window.reportToServer(`load failed: ${e.stack || e.message}`); $("loading").textContent = `The sequence data did not load (${e.message}). Reload the page to try again.`; });
+load().then(() => loadNotes().catch(() => {})).catch((e) => { loadError = e.message; if (window.reportToServer) window.reportToServer(`load failed: ${e.stack || e.message}`); $("loading").textContent = `The sequence data did not load (${e.message}). Reload the page to try again.`; });
 })();
 </script>

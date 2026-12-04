@@ -10,6 +10,15 @@ artifact hosts and some static hosts refuse binary types):
   flags.b64.txt     conflict flag (uint8) + neighbours' majority group (uint8; 255 = none), base64
   ranks.b64.txt     phylum, class, order, family codes (uint16 each; 65535 = none), base64, for drilling down
                     rank by rank (domain comes from the group, genus and species from tax.b64.txt)
+  tree.b64.txt      the taxonomy as a tree: each phylum..species code's nearest named ancestor (rank uint8, then code
+                    uint16), so the viewer reads a taxon's lineage instead of inferring it (globe.json tree: true)
+  notes.b64.txt     with --notes: one byte per point, the index of its note in globe.json notes (0 = none), which the
+                    viewer adds to the point's tooltip (e.g. organelle_check.py's relabelled SILVA genes)
+  ids/              with --ids: the points' ids (OUT.tax.tsv's first column), in small files fetched on demand, so the
+                    viewer can find a sequence by id and copy a clicked point's id without loading them all.
+                    ids/p/NNNN.txt holds points k*per .. (k+1)*per-1, one id per line; ids/a/NNNN.txt holds
+                    "id<TAB>point" lines for the accessions (the id up to its first '.', upper-cased) whose FNV-1a
+                    32-bit hash modulo shards is NNNN. globe.json ids gives per and shards.
   traits.b64.txt    with --traits: one byte per point, bit k set when trait k applies (globe.json traits names them)
   color_NAME.b64.txt  with --color: one byte per point for a colour scheme (globe.json colors describes each): a number
                     scaled so 0..254 spans its min..max, or a category code; 255 = no value
@@ -17,7 +26,7 @@ artifact hosts and some static hosts refuse binary types):
 Rows are shuffled once (fixed seed) so points draw in random order.
 
 usage: pack_globe.py OUT.tax.tsv OUTDIR --layout similarity=map.tsv [--layout sculpt=map2.tsv] [--flags conflicts.tsv]
-                     [--traits traits.tsv] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
+                     [--traits traits.tsv] [--notes notes.tsv] [--ids] [--color gc=gc.tsv ...] [--title "SILVA 144 SSU Ref NR99"]
                      [--layout-label "NAME=Button text|Status line"] [--about "subtitle"]
                      [--labels "KEY=Display name=labels.tsv"] [--labels-info KEY=info.tsv] [--labels-tip "KEY=Mostly in"]
                      [--default-labels KEY] [--geo-layout NAME] [--geo-labels spots.tsv]
@@ -57,13 +66,13 @@ ap = argparse.ArgumentParser()
 ap.add_argument("tax"); ap.add_argument("outdir")
 ap.add_argument("--layout", action="append", required=True)
 ap.add_argument("--flags"); ap.add_argument("--title", default="")
-ap.add_argument("--traits"); ap.add_argument("--color", action="append", default=[])
+ap.add_argument("--traits"); ap.add_argument("--notes", help="id<TAB>note table with a header; ids not listed get none"); ap.add_argument("--color", action="append", default=[])
 ap.add_argument("--layout-label", action="append", default=[]); ap.add_argument("--about", default="")
 ap.add_argument("--labels", action="append", default=[])
 ap.add_argument("--labels-info", action="append", default=[]); ap.add_argument("--labels-tip", action="append", default=[])
 ap.add_argument("--default-labels", default="")
 ap.add_argument("--geo-layout", action="append", default=[]); ap.add_argument("--geo-labels")
-ap.add_argument("--contains"); ap.add_argument("--tip-percent"); ap.add_argument("--rank-percent")
+ap.add_argument("--ids", action="store_true"); ap.add_argument("--contains"); ap.add_argument("--tip-percent"); ap.add_argument("--rank-percent")
 ap.add_argument("--models", help="models globe: KEY=label;... (layouts named <shape>[-KEY]; the first KEY is empty), e.g. \"=Evo 2 7B;kmer=5-mers\"")
 a = ap.parse_args()
 os.makedirs(a.outdir, exist_ok=True)
@@ -83,7 +92,15 @@ def codes(values, limit=65535):
     return names, [c[k] for k in names], np.array([ix.get(v, limit) for v in values])
 
 groups, gcount, gi = codes([r[C["dom"]] + " · " + (r[C["group"]] or "?") for r in rows], 255)
-genera, _, ge = codes([r[C["genus"]] for r in rows])
+# a genus is coded by name, domain and phylum, so homonyms in different phyla (Graphium the fungus and the butterfly)
+# stay apart, and SILVA's catch-all genera ("Clostridium--other", one in each family) also by family; globe.json
+# genera repeats such a name once per code
+def gkey(r):
+    g = r[C["genus"]]
+    if not g: return ""
+    return "\t".join([g, r[C["dom"]], r[C["phylum"]]] + ([r[C["family"]]] if g.endswith("--other") else []))
+gkeys, _, ge = codes([gkey(r) for r in rows])
+genera = [k.split("\t", 1)[0] for k in gkeys]
 lineages, _, li = codes([r[C["lrank"]][:1] + r[C["lineage"]] if r[C["lineage"]] else "" for r in rows])
 sp_values = [r[C["species"]] for r in rows]
 species_bytes = 2 if len(set(v for v in sp_values if v)) < 65535 else 4
@@ -94,6 +111,35 @@ for rk in RANKS:
     rank_names[rk], _, c = codes([r[C[rk]] for r in rows])
     rank_codes.append(c)
 b64 = lambda *arrs: base64.b64encode(b"".join(np.ascontiguousarray(x).tobytes() for x in arrs)).decode()
+
+# the taxonomy as a tree: for every phylum, class, order, family, genus and species code, its nearest named ancestor
+# (rank, code), at the viewer's levels domain, phylum, class, order, family, genus, species. Domain codes are the
+# viewer's: domains in the order the groups first name them. A code's parent is the one its genes carry; where a few
+# genes disagree (partial paths), the one most of them carry.
+doms = list(dict.fromkeys(g.split(" · ")[0] for g in groups))
+dom_of_group = np.array([doms.index(g.split(" · ")[0]) for g in groups])
+NONE16 = 65535
+sp_none = 65535 if species_bytes == 2 else 2 ** 32 - 1
+K = [dom_of_group[gi]] + rank_codes + [ge, sp]
+none = [None, NONE16, NONE16, NONE16, NONE16, NONE16, sp_none]
+tree_rank, tree_code, tree_off = [], [], 0
+for r in range(1, 7):
+    named = K[r] != none[r]
+    q = np.zeros(N, np.int64); pc = K[0].astype(np.int64)  # domain is always named
+    for up in range(1, r):
+        has = K[up] != none[up]; q = np.where(has, up, q); pc = np.where(has, K[up], pc)
+    n_codes = len(genera) if r == 5 else len(species) if r == 6 else len(rank_names[RANKS[r - 1]])
+    c_arr, q_arr, p_arr = K[r][named].astype(np.int64), q[named], pc[named]
+    trip = np.stack([c_arr, q_arr, p_arr], 1)
+    uniq, cnt = np.unique(trip, axis=0, return_counts=True)
+    order = np.lexsort((-cnt, uniq[:, 0]))  # by code, most genes first
+    uniq, cnt = uniq[order], cnt[order]
+    first = np.r_[True, uniq[1:, 0] != uniq[:-1, 0]]
+    pr = np.zeros(n_codes, np.uint8); pcode = np.full(n_codes, NONE16, np.uint16)
+    pr[uniq[first, 0]] = uniq[first, 1]; pcode[uniq[first, 0]] = uniq[first, 2]
+    off = int(cnt.sum() - cnt[first].sum())
+    if off: print(f"tree: {RANKS[r - 1] if r <= 4 else ('genus', 'species')[r - 5]}: {off} genes under another parent than most of their taxon's")
+    tree_rank.append(pr); tree_code.append(pcode)
 
 def lonlat(path):
     ids = [r[0] for r in rows]
@@ -121,6 +167,11 @@ with open(os.path.join(a.outdir, "tax.b64.txt"), "w") as f:
     f.write(b64(ge[perm].astype("<u2"), li[perm].astype("<u2"), sp[perm].astype("<u2" if species_bytes == 2 else "<u4")))
 with open(os.path.join(a.outdir, "ranks.b64.txt"), "w") as f:
     f.write(b64(*(x[perm].astype("<u2") for x in rank_codes)))
+# tree.b64.txt: parent ranks (uint8) for every code of phylum..species in that order, padded to an even length, then
+# the parent codes (uint16) in the same order
+tr = np.concatenate(tree_rank)
+with open(os.path.join(a.outdir, "tree.b64.txt"), "w") as f:
+    f.write(b64(tr, np.zeros(len(tr) % 2, np.uint8), np.concatenate(tree_code).astype("<u2")))
 if a.flags:
     with open(a.flags) as ff:
         fr = {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in list(ff)[1:]}
@@ -135,6 +186,35 @@ if a.flags:
     maj = np.array([maj_group(r[0]) for r in rows], np.uint8)
     with open(os.path.join(a.outdir, "flags.b64.txt"), "w") as f:
         f.write(b64(flag[perm], maj[perm]))
+ids_meta = None
+if a.ids:
+    def fnv1a(t):
+        h = 0x811C9DC5
+        for b in t.encode(): h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+        return h
+    pid = [rows[j][0] for j in perm]  # ids in the viewer's point order
+    per, shards = 4096, 1 << max(0, round(np.log2(max(1, N / 2240))))
+    for sub in ("p", "a"): os.makedirs(os.path.join(a.outdir, "ids", sub), exist_ok=True)
+    for k in range(0, N, per):
+        with open(os.path.join(a.outdir, "ids", "p", f"{k // per:04d}.txt"), "w") as f: f.write("\n".join(pid[k:k + per]) + "\n")
+    by = [[] for _ in range(shards)]
+    for i, x in enumerate(pid): by[fnv1a(x.split(".", 1)[0].upper()) % shards].append(f"{x}\t{i}")
+    for k, lines in enumerate(by):
+        with open(os.path.join(a.outdir, "ids", "a", f"{k:04d}.txt"), "w") as f: f.write("\n".join(lines) + ("\n" if lines else ""))
+    ids_meta = dict(per=per, shards=shards)
+    print(f"ids: {(N + per - 1) // per} point files, {shards} accession files")
+notes = []
+if a.notes:
+    with open(a.notes) as nf:
+        next(nf)
+        note_of = dict(l.rstrip("\n").split("\t", 1) for l in nf)
+    notes = [""] + sorted(set(note_of.values()))
+    if len(notes) > 256: raise SystemExit(f"{len(notes) - 1} distinct notes do not fit a byte")
+    nix = {t: k for k, t in enumerate(notes)}
+    nc = np.array([nix[note_of.get(r[0], "")] for r in rows], np.uint8)
+    with open(os.path.join(a.outdir, "notes.b64.txt"), "w") as f:
+        f.write(b64(nc[perm]))
+    print(f"notes: {int((nc > 0).sum())} points, {len(notes) - 1} distinct")
 trait_names = []
 if a.traits:
     with open(a.traits) as trf:
@@ -268,10 +348,11 @@ for spec in a.layout_label:
     label, _, about = text.partition("|")
     layout_info[name] = dict(label=label, about=about)
 extra = dict(models=[dict(key=k, label=v) for k, v in (m.split("=", 1) for m in a.models.split(";"))]) if a.models else {}
+if ids_meta: extra["ids"] = ids_meta
 with open(os.path.join(a.outdir, "globe.json"), "w") as gf:
     json.dump(dict(**extra, colors=colors, n=N, title=a.title, about=a.about, layouts=layouts, layoutInfo=layout_info, labelSets=label_sets, defaultLabels=a.default_labels, geoLayouts=a.geo_layout, geoLabels=geo_labels,
-                   contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), traits=trait_names, groups=groups, groupCounts=gcount,
+                   contains=contains, tipPercent=bool(a.tip_percent), rankPercent=rank_percent, flags=bool(a.flags), notes=notes, traits=trait_names, groups=groups, groupCounts=gcount,
                    genera=genera, lineages=[x[1:] for x in lineages], lineageRank="".join(x[0] for x in lineages),
-                   species=species, speciesBytes=species_bytes, ranks=dict(levels=["domain"] + RANKS + ["genus", "species"], names=rank_names)),
+                   species=species, speciesBytes=species_bytes, ranks=dict(levels=["domain"] + RANKS + ["genus", "species"], names=rank_names), tree=True),
               gf, separators=(",", ":"))
 print(f"{N} points, {len(groups)} groups, {len(genera)} genera, {len(species)} species -> {a.outdir}")
