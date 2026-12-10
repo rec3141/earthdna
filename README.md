@@ -85,7 +85,7 @@ is installed. For a globe already built, relabel its taxonomy without recounting
 python3 pipeline/organelle_check.py SILVA_144_SSURef_tax_silva_trunc.fasta.gz SILVA_144_SSURef.full_metadata.gz work/ssuref
 python3 pipeline/silva_prep.py SILVA_144_SSURef_tax_silva_trunc.fasta.gz tax_slv_ssu_144.txt.gz work/ssuref \
     --relabel work/ssuref.relabel.tsv --tax-only
-python3 pipeline/conflicts.py work/ssuref.tax.tsv work/ssuref.knn 48 work/ssuref.conflicts.tsv
+python3 pipeline/conflicts.py work/ssuref.tax.tsv work/ssuref.knn 48 work/ssuref.conflicts.tsv --skip-same-accession
 python3 pipeline/pack_globe.py work/ssuref.tax.tsv work/globe ... --notes work/ssuref.notes.tsv
 ```
 

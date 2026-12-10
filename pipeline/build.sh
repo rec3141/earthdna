@@ -31,7 +31,8 @@ common=(--transform sqrt --pca 128 --sphere 35 --h 0.28)
 # the same, with weak springs toward each domain / group / class / order centroid: continents and countries
 "$fastsne" -i "$p.fsb" -o "$p.sculpt.tsv" "${common[@]}" --anchor-file "$p.anchor" --anchor 0.001,0.0005,0.00025,0.000125
 
-python3 "$here/conflicts.py" "$p.tax.tsv" "$p.knn" 48 "$p.conflicts.tsv"
+# genes of one INSDC record share their taxonomy in SILVA, so they are no evidence for each other
+python3 "$here/conflicts.py" "$p.tax.tsv" "$p.knn" 48 "$p.conflicts.tsv" --skip-same-accession
 python3 "$here/pack_globe.py" "$p.tax.tsv" "$work/globe" --layout similarity="$p.sphere.tsv" \
     --layout sculpt="$p.sculpt.tsv" --flags "$p.conflicts.tsv" "${notes[@]}" --title "SILVA $rel SSU Ref NR99"
 cp "$here/../viewer/globe.html" "$work/globe/index.html"
